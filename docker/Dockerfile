@@ -27,6 +27,12 @@ RUN pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
 
 COPY app ./app
 
+# 把镜像和源码仓库关联起来：GitHub 读到这个 label 后，包页面会显示源码链接，
+# 仓库侧栏也会出现 Packages。改了仓库地址记得同步改这里。
+LABEL org.opencontainers.image.source="https://github.com/qia4849/asr-transcribe" \
+      org.opencontainers.image.title="asr-transcribe" \
+      org.opencontainers.image.description="电话录音批量转写：FunASR + Docker，三层增量扫描 + SQLite 幂等续跑"
+
 # tini 负责转发 SIGTERM，保证 docker stop 时能跑完当前这条再退出
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["python", "-m", "app.main"]

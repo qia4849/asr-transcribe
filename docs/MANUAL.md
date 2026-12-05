@@ -585,10 +585,15 @@ docker logs -f asr-transcribe
 docker pull ghcr.io/qia4849/asr-transcribe:latest
 ```
 
-或者锁 digest（推荐，`latest` 会被覆盖）：
+或者锁 digest（版本完全固定，tag 被覆盖也不受影响）：
 
 ```bash
-docker pull ghcr.io/qia4849/asr-transcribe@sha256:8e024289d62b29e74649226093fb47d8226792a79f49115e4e01213a5d079b6d
+# 1. 查当前 digest
+docker inspect ghcr.io/qia4849/asr-transcribe:latest --format '{{index .RepoDigests 0}}'
+# 输出形如 ghcr.io/qia4849/asr-transcribe@sha256:26a5bc50fe9d...
+
+# 2. 用 digest 拉取（把上一行 @ 后面整段填进来）
+docker pull ghcr.io/qia4849/asr-transcribe@sha256:<digest>
 ```
 
 **用镜像直接跑（不依赖 compose 文件）：**
