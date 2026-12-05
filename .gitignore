@@ -1,0 +1,31 @@
+# 模型与运行时数据：体积大、与机器相关，绝不入库
+models/
+work/
+data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+sync*.log
+
+# 机器相关配置：路径、账号都在里面，只提交 .env.example
+docker/.env
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 构建产物
+*.tar
+*.tar.gz
+asr-transcribe-*.tar*

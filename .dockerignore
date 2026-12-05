@@ -1,0 +1,17 @@
+# 构建上下文只留源码，避免把几 GB 的模型和数据塞进 daemon
+models/
+work/
+data/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+.git/
+.gitignore
+.gitattributes
+.vscode/
+.idea/
+*.md
+*.log
+*.db
+*.db-wal
+*.db-shm

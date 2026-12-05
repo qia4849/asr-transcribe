@@ -1,0 +1,81 @@
+services:
+  asr:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: asr-transcribe:local
+    container_name: asr-transcribe
+    restart: unless-stopped
+
+    environment:
+      # 时区。影响日志时间戳、按日期归档、以及 min_age 的判定
+      TZ: ${TZ:-Asia/Shanghai}
+
+      # 容器内路径固定，不随宿主机变化
+      IN_DIR: /data/in
+      OUT_DIR: /data/out
+      WORK_DIR: /data/work
+      MODEL_DIR: /models
+
+      ASR_MODEL: ${ASR_MODEL:-paraformer-zh}
+      VAD_MODEL: ${VAD_MODEL:-fsmn-vad}
+      PUNC_MODEL: ${PUNC_MODEL:-ct-punc}
+      # 说话人分离模型。留空则关闭，输出退化为纯文本，速度快约 6 倍
+      SPK_MODEL: ${SPK_MODEL:-cam++}
+      DEVICE: ${DEVICE:-cpu}
+      NUM_THREADS: ${NUM_THREADS:-4}
+      POLL_INTERVAL: ${POLL_INTERVAL:-30}
+
+      # 扫描与判定
+      DATE_WINDOW: ${DATE_WINDOW:-3}
+      MIN_AGE_SEC: ${MIN_AGE_SEC:-60}
+      SORT_MODE: ${SORT_MODE:-time}
+      ONLY_DATE: ${ONLY_DATE:-}
+      MIN_DURATION: ${MIN_DURATION:-1.0}
+      # 单条音频时长上限（秒）。超过直接跳过并输出空文件，不送模型。
+      # 必须在这里显式传：.env 里写了不传进来是没用的，容器内会退回默认值。
+      MAX_DURATION: ${MAX_DURATION:-1800}
+      MAX_RETRY: ${MAX_RETRY:-3}
+      SKIP_EMPTY_NUMBER: ${SKIP_EMPTY_NUMBER:-0}
+      HOTWORDS: ${HOTWORDS:-}
+      RUN_ONCE: ${RUN_ONCE:-0}
+
+      # 三层扫描：incremental=目录 mtime 快筛 + 文件 diff；full=每轮全量 stat
+      SCAN_MODE: ${SCAN_MODE:-incremental}
+      # 增量模式下每隔多少小时强制全量扫一次，兜底 CIFS 目录 mtime 不可靠导致的漏检
+      FULL_SCAN_HOURS: ${FULL_SCAN_HOURS:-24}
+      # 输入目录不可见时的心跳间隔（秒），看门狗靠它区分「在等」和「卡死」
+      WAIT_LOG_INTERVAL: ${WAIT_LOG_INTERVAL:-60}
+      # 每处理多少条做一次 gc.collect()，0=关闭
+      GC_EVERY: ${GC_EVERY:-500}
+
+      # 失败证据：重试到上限后把失败日志单独存一份（不放音频）
+      EVIDENCE_DIR: /data/evidence
+      EVIDENCE_UID: ${EVIDENCE_UID:-1000}
+      EVIDENCE_GID: ${EVIDENCE_GID:-1000}
+
+    volumes:
+      # 输入：录音根目录，只读。默认指向项目内的 data/in —— clone 下来
+      # 往里丢几个 wav 就能试跑，不用先接网络盘。
+      - ${IN_DIR_HOST:-../data/in}:/data/in:ro
+      # 输出：转写结果根目录，结构与输入保持一致
+      - ${OUT_DIR_HOST:-../data/out}:/data/out
+      # 模型缓存。可以给空目录，首次运行 modelscope 会自动下载到里面
+      - ${MODELS_HOST:-../models}:/models
+      # 工作区：任务库 tasks.db 在这里。删掉不会坏数据，但会把当前窗口内的
+      # 文件全部重转一遍（覆盖写，内容一致），纯属浪费 CPU
+      - ${WORK_HOST:-../data/work}:/data/work
+      # 失败证据目录（只存文本日志，不放音频）。不存在时 Docker 会建成
+      # root 所有，容器启动时会改成 EVIDENCE_UID:EVIDENCE_GID
+      - ${EVIDENCE_DIR_HOST:-../data/evidence}:/data/evidence
+
+    shm_size: 2gb
+    stop_grace_period: 180s
+
+    # 常驻服务，日志不加限制会一直涨（json-file 默认无上限），
+    # 跑几个月能把盘写满。10MB x 3 足够回溯最近几千条。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

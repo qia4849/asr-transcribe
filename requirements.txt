@@ -1,0 +1,6 @@
+# 直接依赖固定版本，保证任何人构建出来的行为一致。
+# 不写 >= 是因为 funasr 小版本之间改过 generate() 的参数语义。
+funasr==1.4.29
+modelscope==1.40.3
+# torch / torchaudio 在 Dockerfile 里单独从 CPU 源安装，不写在这里，
+# 否则会从 PyPI 拉到 CUDA 版本，镜像凭空多出 2GB。

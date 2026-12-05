@@ -1,0 +1,16 @@
+[Unit]
+Description=ASR 录音同步（网络盘 -> 本地落地目录）
+After=network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+Group=@USER@
+Environment=SRC=@SRC@
+Environment=DST=@DST@
+Environment=DAYS=@DAYS@
+Environment=MIN_AGE_SEC=@MIN_AGE_SEC@
+Environment=LOG=@PROJECT@/work/sync.log
+ExecStart=/usr/bin/bash @PROJECT@/scripts/sync-in.sh
+TimeoutStartSec=600

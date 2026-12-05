@@ -1,0 +1,10 @@
+# 统一用 LF 入库。这些文件要在 Linux 上直接执行，
+# 一旦被 Windows 的 autocrlf 转成 CRLF，bash 会报 $'\r': command not found。
+* text=auto eol=lf
+
+*.sh        text eol=lf
+*.service.in text eol=lf
+*.timer     text eol=lf
+Dockerfile  text eol=lf
+*.yml       text eol=lf
+*.py        text eol=lf

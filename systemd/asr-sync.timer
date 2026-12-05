@@ -1,0 +1,11 @@
+[Unit]
+Description=定时同步 ASR 录音（每 5 分钟）
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=asr-sync.service
+
+[Install]
+WantedBy=timers.target
