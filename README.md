@@ -1,20 +1,35 @@
 # 电话录音批量转写
 
+<div align="center">
+<img src="docs/assets/banner.svg" alt="电话录音批量转写 - Docker + FunASR" width="100%">
+</div>
+
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white) ![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white) ![FunASR](https://img.shields.io/badge/ASR-FunASR-0F6E56) ![Platform](https://img.shields.io/badge/platform-linux%2Famd64-informational) ![Image](https://img.shields.io/badge/image-3.2%20GB-informational)
 
 [![Docs](https://img.shields.io/badge/docs-MANUAL-0F6E56)](docs/MANUAL.md) [![Last commit](https://img.shields.io/github/last-commit/qia4849/asr-transcribe)](https://github.com/qia4849/asr-transcribe/commits/main) [![Stars](https://img.shields.io/github/stars/qia4849/asr-transcribe)](https://github.com/qia4849/asr-transcribe/stargazers) [![GHCR](https://img.shields.io/badge/ghcr.io-asr--transcribe-2496ED?logo=github&logoColor=white)](https://github.com/qia4849/asr-transcribe/pkgs/container/asr-transcribe)
 
 把电话录音批量转成文本，全自动、可常驻、可补历史。
 
+> [!NOTE]
+> 这是一个**批量流水线**，不是流式服务。一条录音从写入完成到出结果约 90 秒
+> （`MIN_AGE_SEC` + 一个轮询周期，可调），适合「沉淀下来做检索或分析」，
+> 不适合要求秒级上屏的实时场景。
+
+> [!TIP]
+> 只想要现成镜像、不想 build 3GB？直接拉 GHCR 上的：
+> `docker pull ghcr.io/qia4849/asr-transcribe:latest` —— 详见[说明书 6.2](docs/MANUAL.md#62-从-ghcr-拉取推荐用于生产部署)。
+
+| | |
+|---|---|
+| **输入** | `<日期>/<编号>/*.wav`，8kHz 电话录音，PCM 或 A-law 都行 |
+| **输出** | 同结构 `.txt`，目录层级和文件名主体一个字符都不改，只换扩展名 |
+| **引擎** | FunASR：paraformer-zh + fsmn-vad + ct-punc + cam++ 说话人分离，纯 CPU 可跑 |
+| **特性** | SQLite 幂等去重 · 三层增量扫描 · 断点续扫 · 失败证据落盘 · 超长录音跳过 |
+
 > **详细说明书 → [`docs/MANUAL.md`](docs/MANUAL.md)**
 >
 > 本文是概览。环境变量逐个解释（改了会怎样）、五个挂载点放什么、四种运行模式、
 > 时间参数之间的叠加关系、任务状态机、失败补跑、运维与看门狗、排错手册，都在说明书里。
-
-- 输入：任意目录下的 `<日期>/<编号>/*.wav`（8kHz 电话录音，PCM 或 A-law 都行）
-- 输出：**同结构的 `.txt`**，目录层级和文件名主体一个字符都不改，只把扩展名换掉
-- 引擎：FunASR（paraformer-zh + fsmn-vad + ct-punc + cam++ 说话人分离），纯 CPU 可跑
-- 特性：SQLite 幂等去重、三层增量扫描、断点续扫、失败证据落盘、超长录音跳过
 
 ## 快速开始
 
@@ -34,23 +49,39 @@ docker logs -f asr-transcribe
 
 ## 数据流
 
+```mermaid
+flowchart LR
+    A["输入目录<br/>日期/编号/*.wav"] --> B["ffprobe<br/>探时长"]
+    B --> C["ffmpeg<br/>16k 16bit 单声道"]
+    C --> D["FunASR<br/>VAD 识别 标点 说话人"]
+    D --> E["对话稿<br/>00:12 A：…"]
+    E --> F["输出目录<br/>同结构 .txt"]
+    B --> G[("tasks.db<br/>幂等与重试")]
+    G -.-> B
 ```
-<输入目录>/<YYYYMMDD>/<编号>/*.wav
-        │  bind mount :ro
-        ▼
-  容器 /data/in  →  ffprobe 探时长  →  ffmpeg 转 16k/16bit  →  FunASR
-        │                                                          │
-        │                                          /data/out（bind mount）
-        ▼                                                          ▼
-   tasks.db（幂等）                          <输出目录>/<YYYYMMDD>/<编号>/*.txt
-```
+
+每一步都落状态到 `tasks.db`：`ffprobe` 前记 `RUNNING`，成功后记 `DONE` 并带上文件大小，
+异常记 `FAILED` 并累加 `attempts`。所以进程随时被杀，重启后都能接着跑。
 
 ## 前置条件
 
-- **文件名必须匹配** `^\d{17}--[^-]*-(Out|In)-\d+\.wav$`
-  - `20260101120000000--13800138000-Out-000.wav` → 时间戳 + 号码 + 方向 + 分机
-  - 号码段可以为空（`---Out-000.wav`），大写扩展名和小写方向名也接受
-  - 不符合的文件会在扫描阶段跳过并打一条 WARNING，**不入库、不转写**
+> [!WARNING]
+> **文件名必须匹配** `^\d{17}--[^-]*-(Out|In)-\d+\.wav$`，不符合的会被跳过——
+> 不入库、不转写、不产生输出，只在日志里打一条 WARNING。
+>
+> 这条 WARNING 每个扫描周期都会重复（默认 30 秒一次）。目录里长期躺着几十个
+> 不合规文件，能把 `10MB×3` 的日志轮替空间慢慢刷满，真实报错反而被挤掉。
+
+| 文件名 | 是否接受 | 说明 |
+|---|---|---|
+| `20260101120000000--13800138000-Out-000.wav` | ✅ | 时间戳 + 号码 + 方向 + 分机 |
+| `20260101120000000---Out-000.wav` | ✅ | 号码段为空（外呼未接通常见） |
+| `20260101120000000--13800138000-out-000.WAV` | ✅ | 方向小写、扩展名大写都接受 |
+| `20260101120000000_000Out.wav` | ❌ | 分隔符不对，无号码段，方向与分机粘连 |
+| `recording.wav` | ❌ | 没有 17 位时间戳 |
+
+其他前置条件：
+
 - 容器内路径固定（`/data/in` 等），宿主路径全部由 `.env` 决定
 - 原生 Linux Docker 可以直接 bind mount 网络盘；Docker Desktop（Win/macOS）
   挂网络驱动器会得到空目录且**不报错**，那种情况要用 `scripts/sync-in.sh` 先落地
@@ -99,6 +130,19 @@ asr-project/
 全部在 `docker/.env`，模板见 `docker/.env.example`（每项都有注释）。
 五个 `*_HOST` 是宿主机路径，相对路径以 `docker/` 为基准解析。
 
+**最常改的五个：**
+
+| 变量 | 默认 | 改了会怎样 |
+|---|---|---|
+| `IN_DIR_HOST` | `../data/in` | 录音根目录，只读挂进容器。接网络盘就指过去 |
+| `OUT_DIR_HOST` | `../data/out` | 结果根目录，结构与输入严格对应 |
+| `MIN_AGE_SEC` | 60 | 调大更稳（少概率读到半截），代价是延迟变高 |
+| `MAX_DURATION` | 1800 | 单条时长上限，超过直接出空文件。**0 = 不限，危险** |
+| `SPK_MODEL` | cam++ | 置空关闭说话人分离，速度约快 6 倍，输出退化为纯文本 |
+
+<details>
+<summary><b>展开完整配置表（29 项）</b></summary>
+
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `TZ` | Asia/Shanghai | 时区，影响日志时间戳和按日期归档 |
@@ -129,9 +173,28 @@ asr-project/
 | `HOTWORDS` | 空 | 热词，逗号分隔 |
 | `RUN_ONCE` | 0 | 1=跑完一轮就退出（补历史、测试用） |
 
+</details>
+
+> 每个变量「为什么默认是这个值、调大调小分别影响什么、和别的参数怎么叠加」，
+> 见说明书 **§4 环境变量详解** 和 **§5 时间与频率**。
+
 ## 自动判定规则
 
-全自动，无需人工干预。
+全自动，无需人工干预。每条任务在 `tasks.db` 里只有四个状态：
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: 扫描发现
+    PENDING --> RUNNING: 开始处理
+    RUNNING --> DONE: 成功且期间大小未变
+    RUNNING --> PENDING: 期间又增长，不写输出
+    RUNNING --> FAILED: 抛异常
+    FAILED --> PENDING: attempts 未达上限
+    FAILED --> [*]: 达到上限，写失败证据
+    DONE --> [*]
+```
+
+所有判定都围绕「文件大小」和「静置时间」两个信号：
 
 | 场景 | 行为 |
 |---|---|

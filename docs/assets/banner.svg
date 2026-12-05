@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" width="1280" height="340" role="img" aria-labelledby="t d">
+<title id="t">电话录音批量转写</title>
+<desc id="d">Docker + FunASR 批量把电话录音转成同结构文本</desc>
+
+<rect width="1280" height="340" rx="24" fill="#0B1220"/>
+
+<text x="72" y="112" font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif" font-size="46" font-weight="600" fill="#E8EDF5">电话录音批量转写</text>
+<text x="74" y="156" font-family="'JetBrains Mono','Consolas','Courier New',monospace" font-size="19" fill="#5DCAA5">ASR Pipeline  ·  Docker + FunASR</text>
+<text x="74" y="196" font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif" font-size="18" fill="#94A3B8">8kHz 电话录音 → 同结构 .txt，全自动、可常驻、可补历史</text>
+
+<g font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif" font-size="15">
+<rect x="72" y="228" width="176" height="34" rx="17" fill="#122033" stroke="#1E3A5F" stroke-width="1"/>
+<text x="160" y="250" fill="#5DCAA5" text-anchor="middle">三层增量扫描</text>
+
+<rect x="262" y="228" width="150" height="34" rx="17" fill="#122033" stroke="#1E3A5F" stroke-width="1"/>
+<text x="337" y="250" fill="#5DCAA5" text-anchor="middle">SQLite 幂等</text>
+
+<rect x="426" y="228" width="130" height="34" rx="17" fill="#122033" stroke="#1E3A5F" stroke-width="1"/>
+<text x="491" y="250" fill="#5DCAA5" text-anchor="middle">断点续扫</text>
+
+<rect x="570" y="228" width="150" height="34" rx="17" fill="#122033" stroke="#1E3A5F" stroke-width="1"/>
+<text x="645" y="250" fill="#5DCAA5" text-anchor="middle">失败证据落盘</text>
+</g>
+
+<g>
+<rect x="764" y="62" width="452" height="216" rx="12" fill="#0F1A2B" stroke="#1E293B" stroke-width="1"/>
+<circle cx="788" cy="84" r="5" fill="#334155"/>
+<circle cx="806" cy="84" r="5" fill="#334155"/>
+<circle cx="824" cy="84" r="5" fill="#334155"/>
+<line x1="764" y1="100" x2="1216" y2="100" stroke="#1E293B" stroke-width="1"/>
+
+<g font-family="'JetBrains Mono','Consolas','Courier New',monospace" font-size="14">
+<text x="788" y="128" fill="#64748B">$ docker logs -f asr-transcribe</text>
+<text x="788" y="154" fill="#5DCAA5">[INFO] 本轮待处理 3 条</text>
+<text x="788" y="180" fill="#5DCAA5">[完成] 20260101/000/x.wav | 12.8s | 27 字</text>
+</g>
+<text x="788" y="216" font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif" font-size="15" fill="#CBD5E1">【00:12】A：喂，您好，我这边是售后客服</text>
+<text x="788" y="244" font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif" font-size="15" fill="#CBD5E1">【00:23】B：好的，你说。</text>
+</g>
+</svg>
