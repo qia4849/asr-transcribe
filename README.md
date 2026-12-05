@@ -1,5 +1,9 @@
 # 电话录音批量转写
 
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white) ![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white) ![FunASR](https://img.shields.io/badge/ASR-FunASR-0F6E56) ![Platform](https://img.shields.io/badge/platform-linux%2Famd64-informational) ![Image](https://img.shields.io/badge/image-3.2%20GB-informational)
+
+[![Docs](https://img.shields.io/badge/docs-MANUAL-0F6E56)](docs/MANUAL.md) [![Last commit](https://img.shields.io/github/last-commit/qia4849/asr-transcribe)](https://github.com/qia4849/asr-transcribe/commits/main) [![Stars](https://img.shields.io/github/stars/qia4849/asr-transcribe)](https://github.com/qia4849/asr-transcribe/stargazers) [![GHCR](https://img.shields.io/badge/ghcr.io-asr--transcribe-2496ED?logo=github&logoColor=white)](https://github.com/qia4849/asr-transcribe/pkgs/container/asr-transcribe)
+
 把电话录音批量转成文本，全自动、可常驻、可补历史。
 
 > **详细说明书 → [`docs/MANUAL.md`](docs/MANUAL.md)**
