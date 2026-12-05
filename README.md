@@ -78,6 +78,8 @@ asr-project/
 │   └── install-systemd.sh     一键安装 systemd 托管
 ├── systemd/
 │   ├── asr-worker.service.in  常驻转写容器（模板）
+│   ├── asr-restart.service.in 定时重启任务（模板）
+│   ├── asr-restart.timer.in   每天定时触发重启
 │   ├── asr-sync.service.in    同步任务（模板）
 │   └── asr-sync.timer         每 5 分钟触发同步
 ├── data/                      运行时数据（不入库）
@@ -213,7 +215,29 @@ bash scripts/install-systemd.sh            # 默认 direct：容器直读输入�
 systemctl status asr-worker
 ```
 
-**每天定时重启释放内存**（可选，长跑几个月建议加）
+这个脚本会装两样东西：
+
+| 单元 | 作用 |
+|---|---|
+| `asr-worker.service` | 开机时 `docker compose up -d`，`systemctl stop` 时 `compose down` |
+| `asr-restart.timer` | 每天定时重启容器，释放长跑累积的内存（默认 05:00） |
+
+**定时重启的时段可以改：**
+
+```bash
+RESTART_AT=04:30 bash scripts/install-systemd.sh    # 改到 04:30
+WITH_RESTART=0 bash scripts/install-systemd.sh      # 不要定时重启
+```
+
+**为什么用 `docker restart` 而不是 `kill` / `stop`**
+
+`restart: unless-stopped` 的语义是「除非手动停过，否则自动拉起」——`kill` 和 `stop`
+都算手动停止，容器会一直躺着。`restart` 是原子的 stop+start，立刻回来。
+
+重启会触发一次 L3 全量扫描，顺便做一致性校验。模型冷启动约 30 秒，这期间不扫描，
+新录音只是晚处理，不会丢。
+
+**如果不装 systemd，用 cron 也行**
 
 ```bash
 sudo tee /etc/cron.d/asr-restart > /dev/null <<'EOF'
@@ -224,8 +248,8 @@ EOF
 sudo chmod 644 /etc/cron.d/asr-restart
 ```
 
-必须用 `docker restart`，**不要用 `kill` / `stop`**：`restart: unless-stopped` 不会拉起
-被手动停止的容器。重启会触发一次 L3 全量扫描，顺便做一致性校验。
+差别：cron 看不到下次执行时间、日志要自己管大小、关机错过后不会补跑。
+systemd timer 有 `Persistent=true`，错过的会在开机后补一次。
 
 **外部看门狗**（可选）
 
@@ -233,8 +257,8 @@ Docker 的 `restart` 策略只能覆盖「进程退出了」，覆盖不了「�
 如果要监控，判断依据是日志里有没有新行：
 
 ```bash
-# 超过 15 分钟没有日志输出就重启（阈值要大于最长单文件处理时间）
-if [ -z "$(docker logs --since 15m asr-transcribe 2>&1)" ]; then
+# 超过 20 分钟没有日志输出就重启（阈值要大于最长单文件处理时间）
+if [ -z "$(docker logs --since 20m asr-transcribe 2>&1)" ]; then
     docker restart asr-transcribe
 fi
 ```

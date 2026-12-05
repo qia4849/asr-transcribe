@@ -1,0 +1,9 @@
+[Unit]
+Description=重启 @CONTAINER@ 容器，释放长跑累积的内存
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=@DOCKER@ restart @CONTAINER@
+TimeoutStartSec=300

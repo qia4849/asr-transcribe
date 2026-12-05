@@ -1,0 +1,10 @@
+[Unit]
+Description=每天 @RESTART_AT@ 重启 @CONTAINER@ 容器
+
+[Timer]
+OnCalendar=*-*-* @RESTART_AT@:00
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

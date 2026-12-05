@@ -645,7 +645,8 @@ bash scripts/install-systemd.sh            # 默认 direct 模式
 systemctl status asr-worker
 ```
 
-安装脚本会自动把项目路径、输入目录、当前用户名填进模板，换机器不用改 unit 文件。
+安装脚本会自动把项目路径、输入目录、当前用户名、docker 路径、容器名填进模板，
+换机器不用改 unit 文件。
 
 **两种模式：**
 
@@ -657,6 +658,28 @@ systemctl status asr-worker
 ```bash
 MODE=sync bash scripts/install-systemd.sh
 ```
+
+**装完会有哪些 unit：**
+
+| 单元 | 什么时候装 | 作用 |
+|---|---|---|
+| `asr-worker.service` | 总是 | 开机 `docker compose up -d`；`systemctl stop` 时 `compose down` |
+| `asr-restart.timer` + `.service` | `WITH_RESTART=1`（默认） | 每天定时重启容器，释放内存 |
+| `asr-sync.timer` + `.service` | `MODE=sync` | 每 5 分钟把远端录音同步到本地 |
+
+**定时重启的时段可调：**
+
+```bash
+RESTART_AT=04:30 bash scripts/install-systemd.sh   # 改到 04:30
+WITH_RESTART=0 bash scripts/install-systemd.sh     # 不要定时重启
+```
+
+容器名默认从 `docker-compose.yml` 的 `container_name` 读取，改了 compose 不用改脚本。
+docker 路径用 `command -v docker` 的结果，装在不同位置也能正确工作。
+
+> 注意：`asr-worker.service` 是 `Type=oneshot` + `RemainAfterExit=yes`，它**不监控容器**。
+> 容器挂了（OOM、崩溃）它仍然显示 `active`，真正的自愈靠 `restart: unless-stopped`。
+> 详见 §11 开头。
 
 ### 6.5 首次启动检查清单
 
@@ -972,6 +995,84 @@ compose 里已经配了 `max-size=10m` / `max-file=3`，最多占 30MB，按量�
 
 ### 定时重启（可选，长期运行建议）
 
+用 `install-systemd.sh` 时会自动装上，不需要手写：
+
+```bash
+RESTART_AT=05:00 bash scripts/install-systemd.sh   # 默认就是 05:00
+WITH_RESTART=0 bash scripts/install-systemd.sh     # 不要定时重启
+```
+
+手工装的话是两个 unit 文件——**timer 类型单元没有 `ExecStart`，只能激活另一个 unit**，
+所以必须拆成两个：
+
+`/etc/systemd/system/asr-restart.service`
+
+```ini
+[Unit]
+Description=重启 ASR 转写容器，释放长跑累积的内存
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker restart asr-transcribe
+TimeoutStartSec=300
+```
+
+`/etc/systemd/system/asr-restart.timer`
+
+```ini
+[Unit]
+Description=每天 05:00 重启 ASR 转写容器
+
+[Timer]
+OnCalendar=*-*-* 05:00:00
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now asr-restart.timer
+systemctl list-timers asr-restart.timer        # 确认 NEXT
+```
+
+#### 字段为什么这么写
+
+| 字段 | 作用 | 不写会怎样 |
+|---|---|---|
+| `Type=oneshot` | 「跑一次就完」，进程退出算正常结束 | 用默认的 `simple` 会认为「服务挂了」，状态变 failed |
+| `Requires=` + `After=docker.service` | docker 没起来就不执行、且排在 docker 之后 | `Persistent` 在开机补跑时会撞上 docker 还没初始化，报 `Cannot connect to the Docker daemon` |
+| `ExecStart` 用绝对路径 | systemd 不读 `PATH`、不经过 shell | 写 `docker` 会 `No such file or directory`；管道和重定向也不生效 |
+| `TimeoutStartSec=300` | oneshot 的启动超时 | 默认 90 秒，而 `docker restart` 要等容器优雅停止（`stop_grace_period` 180 秒），会被判超时 |
+| service **不写** `[Install]` | 它只该被 timer 触发，不该开机自启 | 写了 `WantedBy=multi-user.target` 会开机就执行一次 |
+| `OnCalendar=*-*-* 05:00:00` | 日历表达式，用**系统本地时区** | — |
+| `Persistent=true` | 记住上次触发时间（stamp 在 `/var/lib/systemd/timers/`），错过就开机补一次 | 关机错过的那次直接丢失 |
+| `AccuracySec=1min` | 允许前后 1 分钟内浮动，便于合并唤醒 | 默认值就是 1min，写出来只是明确意图 |
+| timer 的 `WantedBy=timers.target` | 让 `systemctl enable` 能生效 | 缺了会报「Unit file does not exist」无法 enable |
+
+**几个容易踩的点：**
+
+- 改了 unit 文件必须 `systemctl daemon-reload`，否则 systemd 还在用旧的内存副本
+- 改完 timer 要 `restart` 而不是只 `reload`，让它重新计算下次触发时间
+- `enable --now` **不会**补跑今天已过的时刻（首次启用时 stamp 以当前时间为基准），
+  所以下午装好不会立刻重启一次
+- 想立刻验证：`systemctl start asr-restart.service`（会真的重启容器，挑空闲时段做）
+- 查看执行记录：`journalctl -u asr-restart.service -n 20`
+
+**必须用 `docker restart`，不能用 `kill` / `stop`。**
+
+`restart: unless-stopped` 的语义是「除非手动停过，否则自动拉起」——`kill` 和 `stop`
+都被算作手动停止，容器会一直躺着。`restart` 是 stop+start 的原子操作，立刻回来。
+
+重启的好处：释放长跑可能累积的内存、顺带触发一次全量扫描做一致性校验。
+代价：模型冷启动 30 秒～2 分钟，这段时间不扫描（新文件只是晚处理，不会丢）。
+
+**不想用 systemd 的话，cron 也能做：**
+
 ```bash
 sudo tee /etc/cron.d/asr-restart > /dev/null <<'EOF'
 SHELL=/bin/sh
@@ -982,13 +1083,7 @@ EOF
 sudo chmod 644 /etc/cron.d/asr-restart
 ```
 
-**必须用 `docker restart`，不能用 `kill` / `stop`。**
-
-`restart: unless-stopped` 的语义是「除非手动停过，否则自动拉起」——`kill` 和 `stop`
-都被算作手动停止，容器会一直躺着。`restart` 是 stop+start 的原子操作，立刻回来。
-
-重启的好处：释放长跑可能累积的内存、顺带触发一次全量扫描做一致性校验。
-代价：模型冷启动 30 秒～2 分钟，这段时间不扫描（新文件只是晚处理，不会丢）。
+差别在可观测性和可靠性：cron 看不到下次执行时间、日志要自己管大小、关机错过后不会补跑。
 
 ### 看门狗（可选）
 
