@@ -4,8 +4,11 @@
     20260101120000000--13800138000-Out-000.wav
     |------------17位---||--号码--|方向|分机|.扩展名
 
-前 17 位是 年月日时分秒毫秒，天然就是转录顺序的排序键，
-不需要依赖 mtime（网络盘上的 mtime 不可信）。
+也兼容旧式命名（无号码段，分机与方向粘连）：
+    20231214161739969_000Out.wav
+
+时间戳位数实测有 16 位和 17 位两种，统一规范化为 17 位后再比较——
+字典序即时间序，这是转录顺序的排序键，不依赖 mtime（网络盘上的 mtime 不可信）。
 
 三层扫描（IncrementalScanner）：
     L1  只 stat 日期目录和编号目录，mtime 没变就整个目录跳过
@@ -29,7 +32,44 @@ log = logging.getLogger(__name__)
 
 DATE_DIR_RE = re.compile(r"^\d{8}$")
 SEQ_DIR_RE = re.compile(r"^\d{3}$")
-NAME_RE = re.compile(r"^(\d{17})--([^-]*)-(Out|In)-(\d+)\.wav$", re.IGNORECASE)
+# 标准格式：<时间戳>--<号码>-<方向>-<分机>.wav
+# 号码段可以为空（---Out-000.wav）；时间戳 14~20 位都接受（实测出现过 16 位）
+NAME_RE = re.compile(r"^(\d{14,20})--([^-]*)-(Out|In)-(\d+)\.wav$", re.IGNORECASE)
+# 旧格式：<时间戳>_<分机><方向>.wav，没有号码段，分机与方向粘连
+# 例：20231214161739969_000Out.wav
+LEGACY_RE = re.compile(r"^(\d{14,20})_(\d{1,4})(Out|In)\.wav$", re.IGNORECASE)
+
+
+def _norm_stamp(stamp: str) -> str:
+    """把不同位数的时间戳规范化为 17 位（YYYYMMDDHHMMSSmmm）。
+
+    位数不齐时字符串比较会错位（16 位和 17 位混排），补零/截断后
+    字典序才等价于时间序。排序键依赖这一点。
+    """
+    if len(stamp) >= 17:
+        return stamp[:17]
+    return stamp.ljust(17, "0")
+
+
+def parse_name(name: str) -> tuple[str, str, str, str] | None:
+    """解析文件名，返回 (stamp, phone, direction, seq)；不符合规则返回 None。
+
+    兼容两种命名：
+      标准  20260101120000000--13800138000-Out-000.wav
+            20260101120000000---Out-000.wav        （号码段为空）
+      旧式  20231214161739969_000Out.wav           （无号码段，分机与方向粘连）
+
+    旧格式没有号码，phone 返回空串。时间戳统一规范化为 17 位。
+    """
+    m = NAME_RE.match(name)
+    if m:
+        stamp, phone, direction, seq = m.groups()
+        return _norm_stamp(stamp), phone, direction.upper(), seq
+    m = LEGACY_RE.match(name)
+    if m:
+        stamp, seq, direction = m.groups()
+        return _norm_stamp(stamp), "", direction.upper(), seq
+    return None
 
 
 @dataclass(frozen=True)
@@ -46,7 +86,7 @@ class Task:
 
     @property
     def sort_key(self) -> tuple:
-        # 时间戳前 8 位就是日期，17 位定长，字典序等于时间序
+        # stamp 已规范化为 17 位定长，字典序等于时间序
         return (self.stamp, self.date, self.seq)
 
     @property
@@ -130,8 +170,8 @@ def task_from_rel(in_root: Path, rel: str, min_age_sec: int = 0) -> Task | None:
     if len(parts) != 3:
         return None
     date_name, seq_name, name = parts
-    m = NAME_RE.match(name)
-    if not m:
+    parsed = parse_name(name)
+    if parsed is None:
         return None
     path = Path(in_root) / date_name / seq_name / name
     try:
@@ -140,7 +180,7 @@ def task_from_rel(in_root: Path, rel: str, min_age_sec: int = 0) -> Task | None:
         return None
     if 0 <= time.time() - st.st_mtime < min_age_sec:
         return None
-    stamp, phone, direction, _seq = m.groups()
+    stamp, phone, direction, _seq = parsed
     return Task(
         key=rel,
         path=path,
@@ -214,8 +254,8 @@ class IncrementalScanner:
                 sizes: dict[str, int] = {}
                 incomplete = False
                 for entry in _list_wav(seq_dir):
-                    m = NAME_RE.match(entry.name)
-                    if not m:
+                    parsed = parse_name(entry.name)
+                    if parsed is None:
                         log.warning("文件名不符合规则，跳过: %s", entry.path)
                         continue
 
@@ -239,7 +279,7 @@ class IncrementalScanner:
                             continue
                         size = est.st_size
 
-                    stamp, phone, direction, _seq = m.groups()
+                    stamp, phone, direction, _seq = parsed
                     rel = f"{date_dir.name}/{seq_dir.name}/{entry.name}"
                     sizes[entry.name] = size
                     tasks.append(
